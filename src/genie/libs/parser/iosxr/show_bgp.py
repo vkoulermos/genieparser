@@ -3746,11 +3746,11 @@ class ShowBgpInstanceNeighborsReceivedRoutes(ShowBgpInstanceNeighborsReceivedRou
         p12 = re.compile(r'^Route +Distinguisher: *(?P<route_distinguisher>\S+) *'
                             r'(\(default +for +vrf +(?P<default_vrf>[a-zA-Z0-9]+)\))?$')
         p13 = re.compile(r'^(?P<status_codes>(i|s|x|S|d|h|\*|\>|\s)+)? *'
-                            '(?P<prefix>(?P<ip>[\w\.\:\/\[\]]+)\/(?P<mask>\d+))?( +'
-                            '(?P<next_hop>[\w\.\:]+) *(?P<number>[()\d\.\s\{\}]+)?'
-                            '(?: *(?P<origin_codes>(i|e|\?)))?)?$')      
+                            r'(?P<prefix>(?P<ip>[\w\.\:\/\[\]]+)\/(?P<mask>\d+))?( +'
+                            r'(?P<next_hop>[\w\.\:]+) *(?P<number>[()\d\.\s\{\}]+)?'
+                            r'(?: *(?P<origin_codes>(i|e|\?)))?)?$')
         p13_1 = re.compile(r'(?P<path>[()\d\.\s]+)'
-                        ' *(?P<origin_codes>(i|e|\?))?$')
+                        r' *(?P<origin_codes>(i|e|\?))?$')
 
         p14 = re.compile(r'^Processed *(?P<processed_prefixes>[0-9]+) *'
                             r'prefixes, *(?P<processed_paths>[0-9]+) *paths$')
@@ -4120,9 +4120,9 @@ class ShowBgpInstanceNeighborsReceivedRoutes(ShowBgpInstanceNeighborsReceivedRou
                     # 0         120     500  (64630 64601) 39935
 
                     m1 = re.compile(r'^(?P<metric>[0-9]+)  +'
-                                 '(?P<locprf>[0-9]+)  +'
-                                 '(?P<weight>[0-9]+) '
-                                 '(?P<path>[()0-9\.\{\}\s]+)$').match(group_num)
+                                 r'(?P<locprf>[0-9]+)  +'
+                                 r'(?P<weight>[0-9]+) '
+                                 r'(?P<path>[()0-9\.\{\}\s]+)$').match(group_num)
     
                     # metric   locprf  weight path
                     # 2219                0 200 33299 51178 47751 {27016}
@@ -4131,15 +4131,15 @@ class ShowBgpInstanceNeighborsReceivedRoutes(ShowBgpInstanceNeighborsReceivedRou
                     # 100         0 (64630 64609) 6762 4445 3209 21334
     
                     m2 = re.compile(r'^(?P<value>[0-9]+)'
-                                 '(?P<space>\s{2,20})'
-                                 '(?P<weight>[0-9]+) '
-                                 '(?P<path>[()0-9\.\{\}\s]+)$').match(group_num)
+                                 r'(?P<space>\s{2,20})'
+                                 r'(?P<weight>[0-9]+) '
+                                 r'(?P<path>[()0-9\.\{\}\s]+)$').match(group_num)
     
                     # weight path
                     # 0 200 33299 51178 47751 {27016} 65000.65000
                     # 0 (64629 64601 64630 64609) 6762 4445 3209 21334
                     m3 = re.compile(r'^(?P<weight>[0-9]+) '
-                                 '(?P<path>(([()\d\.]+\s)|(\{[\d\.]+\}\s))+)$')\
+                                 r'(?P<path>(([()\d\.]+\s)|(\{[\d\.]+\}\s))+)$')\
                                .match(group_num)
 
                     if m1:
