@@ -2,6 +2,10 @@
 
     * "show platform software fed switch active ifm mappings lpn",
     * "sh platform software fed switch {switch_num} ifm mappings lpn"
+    * "show platform software fed switch {switch_type} fnf record-count all-asic"
+    * "show platform software fed switch {switch} fnf flow-table
+       mon-id {mon_id} asic {asic} start-index {start_index}
+       num-flows {num_flows}"
 """
 # Python
 import re
@@ -834,7 +838,11 @@ class ShowPlatformSoftwareFedSwitchFnfProfileMapsDump(ShowPlatformSoftwareFedSwi
 class ShowPlatformSoftwareFedSwitchFnfFlowTableMonIdSchema(MetaParser):
     """Schema for:
         * show platform software fed switch {switch} fnf flow-table
-          mon-id {mon_id} asic {asic} start-index {start_index} {num_flows}
+          mon-id {mon_id} asic {asic} start-index {start_index}
+          num-flows {num_flows}
+
+        Supports internal-monitor ranges, IPv4/IPv6 flow counters, optional
+        application columns, summaries and explicit empty-ASIC output.
     """
     schema = {
         'monitor_id': str,
@@ -846,6 +854,26 @@ class ShowPlatformSoftwareFedSwitchFnfFlowTableMonIdSchema(MetaParser):
             'num_flows': int,
         },
         Optional('no_flow_entries'): bool,
+        Optional('flows'): {
+            Any(): {
+                'source': str,
+                'destination': str,
+                'protocol': str,
+                'source_port': int,
+                'destination_port': int,
+                'packet_count': int,
+                'byte_count': int,
+                'create_time': str,
+                'last_hit': str,
+                Optional('direction'): str,
+                Optional('wdavc_aware'): str,
+            },
+        },
+        Optional('summary'): {
+            'total_flows': int,
+            'displayed_flows': int,
+            'stale_flows': int,
+        },
     }
 
 # ======================================================================
@@ -856,7 +884,11 @@ class ShowPlatformSoftwareFedSwitchFnfFlowTableMonId(
         ShowPlatformSoftwareFedSwitchFnfFlowTableMonIdSchema):
     """Parser for:
         * show platform software fed switch {switch} fnf flow-table
-          mon-id {mon_id} asic {asic} start-index {start_index} {num_flows}
+          mon-id {mon_id} asic {asic} start-index {start_index}
+          num-flows {num_flows}
+
+        Flow IDs, ports and counters are integers. Protocol names and creation
+        and last-hit timestamps are retained as displayed by the device.
     """
 
     cli_command = (
@@ -891,7 +923,24 @@ class ShowPlatformSoftwareFedSwitchFnfFlowTableMonId(
 
         # No flow entries found for ASIC 1
         p3 = re.compile(
-            r'No\s+(?:flow\s+entries|internal\s+flow\s+monitors)\s+found\s+for\s+ASIC\s+\d+'
+            r'No\s+(?:flow\s+entries|internal\s+flow\s+monitors)\s+found\s+for\s+ASIC\s+(?P<asic>\d+)'
+        )
+
+        # FlowID, endpoints, protocol, ports, counters, CreateTime and LastHit.
+        p4 = re.compile(
+            r'^(?P<flow_id>\d+)\s+(?P<source>\S+)\s+'
+            r'(?P<destination>\S+)\s+(?P<protocol>\S+)\s+'
+            r'(?P<source_port>\d+)\s+(?P<destination_port>\d+)\s+'
+            r'(?P<packet_count>\d+)\s+(?P<byte_count>\d+)\s+'
+            r'(?P<create_time>\S+)\s+(?P<last_hit>\S+)'
+            r'(?:\s+(?P<direction>IN|OUT)'
+            r'(?:\s+\S+\s+(?P<wdavc_aware>\S+)\s+\d+)?)?$'
+        )
+        # Summary: Total flows in cache: 5 | Displayed: 5 | Stale flows: 0
+        p5 = re.compile(
+            r'^Summary:\s+Total flows in cache:\s+(?P<total_flows>\d+)\s*\|'
+            r'\s*Displayed:\s+(?P<displayed_flows>\d+)\s*\|'
+            r'\s*Stale flows:\s+(?P<stale_flows>\d+)$'
         )
 
         for line in output.splitlines():
@@ -919,10 +968,99 @@ class ShowPlatformSoftwareFedSwitchFnfFlowTableMonId(
             # No flow entries found for ASIC 1
             m = p3.match(line)
             if m:
+                ret_dict.setdefault('monitor_id', str(mon_id))
+                ret_dict.setdefault('asic', int(m.group('asic')))
                 ret_dict['no_flow_entries'] = True
                 continue
 
+            # 5 198.18.20.9 198.19.20.1 UDP 52004 53000 313 159004
+            #   12:51:48 12:52:18 IN NO NO 0
+            m = p4.match(line)
+            if m:
+                ret_dict.setdefault('monitor_id', str(mon_id))
+                ret_dict.setdefault('asic', int(asic))
+                fields = m.groupdict()
+                flow_id = int(fields.pop('flow_id'))
+                fields = {key: value for key, value in fields.items()
+                          if value is not None}
+                for key in ('source_port', 'destination_port',
+                            'packet_count', 'byte_count'):
+                    fields[key] = int(fields[key])
+                ret_dict.setdefault('flows', {})[flow_id] = fields
+                continue
+
+            # Summary: Total flows in cache: 5 | Displayed: 5 | Stale flows: 0
+            m = p5.match(line)
+            if m:
+                ret_dict.setdefault('monitor_id', str(mon_id))
+                ret_dict.setdefault('asic', int(asic))
+                ret_dict['summary'] = {
+                    key: int(value) for key, value in m.groupdict().items()
+                }
+
         return ret_dict
+
+
+class ShowPlatformSoftwareFedSwitchActiveFnfRecordCountAllAsicSchema(
+    MetaParser
+):
+    """Schema for the following command:
+
+    show platform software fed switch {switch_type} fnf record-count all-asic
+    """
+
+    schema = {
+        "asics": {
+            Any(): {
+                "current_flow_count": int,
+                "total_flows_added": int,
+                "total_flows_removed": int,
+            }
+        }
+    }
+
+
+class ShowPlatformSoftwareFedSwitchActiveFnfRecordCountAllAsic(
+    ShowPlatformSoftwareFedSwitchActiveFnfRecordCountAllAsicSchema
+):
+    """Parser for the following command:
+
+    show platform software fed switch {switch_type} fnf record-count all-asic
+    """
+
+    cli_command = (
+        "show platform software fed switch {switch_type} "
+        "fnf record-count all-asic"
+    )
+
+    def cli(self, switch_type=None, output=None):
+        """Execute and parse the all-ASIC record-count command."""
+        if output is None:
+            output = self.device.execute(
+                self.cli_command.format(switch_type=switch_type)
+            )
+
+        parsed = {}
+        current_asic = None
+        field_names = {
+            "Total_current flows": "current_flow_count",
+            "Total_flows_added": "total_flows_added",
+            "Total_flows_removed": "total_flows_removed",
+        }
+        for line in output.splitlines():
+            line = line.strip()
+            if line.startswith("Asic:"):
+                current_asic = int(line.split(":", 1)[1].strip())
+                parsed.setdefault("asics", {})[current_asic] = {}
+                continue
+            if current_asic is None or ":" not in line:
+                continue
+            label, value = (part.strip() for part in line.split(":", 1))
+            field_name = field_names.get(label)
+            if field_name:
+                parsed["asics"][current_asic][field_name] = int(value)
+
+        return parsed
 
 class ShowPlatformSoftwareFedSwitchActiveFnfAttachPointsDumpSchema(MetaParser):
     """Schema for show platform software fed switch active fnf attach-points-dump"""
@@ -973,10 +1111,12 @@ class ShowPlatformSoftwareFedSwitchActiveFnfAttachPointsDump(
         current_entry = None
 
         # | 0 | 0 | 3208064872 | Input | Gi2/0/6 | IPV4 TRAFFIC | SUCCESS |
+        # | 0 | 0 | 1938805939 | Input | Po4 | DATALINK TRAFFIC | SUCCESS |
         p1 = re.compile(
             r'^\|\s*(?P<sampler_type>\d+)\s*\|\s*(?P<sampler_window_size>\d+)\s*\|'
             r'\s*(?P<fnf_mon_id>\d+)\s*\|\s*(?P<direction>\S+)\s*\|'
-            r'\s*(?P<interface_id>\S+)\s*\|\s*(?P<traffic_type>IPV[46]\s+TRAFFIC)\s*\|'
+            r'\s*(?P<interface_id>\S+)\s*\|\s*'
+            r'(?P<traffic_type>(?:IPV[46]|DATALINK)\s+TRAFFIC)\s*\|'
             r'\s*(?P<status>\S+)\s*\|$'
         )
 

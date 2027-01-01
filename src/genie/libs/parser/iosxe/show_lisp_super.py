@@ -150,6 +150,7 @@ class ShowLispDatabaseSuperParserSchema(MetaParser):
                                     Optional('proxy'): bool,
                                     Optional('sgt'): str,
                                     Optional('domain_id'): str,
+                                    Optional('multihoming_site_id'): int,
                                     Optional('service_insertion'): str,
                                     Optional('service_insertion_id'): int,
                                     Optional('auto_discover_rlocs'): bool,
@@ -220,6 +221,9 @@ class ShowLispDatabaseSuperParser(ShowLispDatabaseSuperParserSchema):
 
         # Domain-ID: local
         p5 = re.compile(r'^Domain-ID:\s+(?P<domain_id>\S+)$')
+
+        # Multihoming Site ID: 100
+        p5_1 = re.compile(r'^Multihoming\s+Site\s+ID:\s+(?P<multihoming_site_id>\d+)$')
 
         # Service-Insertion: N/A
         # Service-Insertion: N/A (0)
@@ -328,6 +332,14 @@ class ShowLispDatabaseSuperParser(ShowLispDatabaseSuperParserSchema):
                 group = m.groupdict()
                 domain_id = group['domain_id']
                 eid_dict.update({'domain_id':domain_id})
+                continue
+
+            # Multihoming Site ID: 100
+            m = p5_1.match(line)
+            if m:
+                group = m.groupdict()
+                multihoming_site_id = int(group['multihoming_site_id'])
+                eid_dict.update({'multihoming_site_id':multihoming_site_id})
                 continue
 
             # Service-Insertion: N/A
@@ -2393,11 +2405,12 @@ class ShowLispSiteDetailSuperParserSchema(MetaParser):
                                                 Optional('nonce'): str,
                                                 'state': str,
                                                 'xtr_id': str,
+                                                Optional('l2_multihoming_site_id'): int,
                                                 Optional('domain_id'): str,
                                                 Optional('multihoming_id'): str,
                                                 Optional('affinity_id_x'): int,
                                                 Optional('affinity_id_y'): int,
-                                                'locators': {
+                                                Optional('locators'): {
                                                     str: {
                                                         'local': str,
                                                         'state': str,
@@ -2409,17 +2422,30 @@ class ShowLispSiteDetailSuperParserSchema(MetaParser):
                                                     }
                                                 }
                                             },
-                                        Optional('merged_locators'): {
+                                        Optional('root_id'): {
                                             str: {
-                                                'local': str,
-                                                'state': str,
-                                                'priority': int,
-                                                'weight': int,
-                                                'scope': str,
-                                                'reg_etr': str,
-                                                Optional('port'): int,
-                                                'rdp': str
+                                                'locator': str,
+                                                'state': str
                                                 }
+                                            },
+                                        Optional('merged_locators'): {
+                                            str: Or(
+                                                {
+                                                    'local': str,
+                                                    'state': str,
+                                                    'priority': int,
+                                                    'weight': int,
+                                                    'scope': str,
+                                                    'reg_etr': str,
+                                                    Optional('port'): int,
+                                                    'rdp': str
+                                                },
+                                                {
+                                                    'locator': str,
+                                                    'registering_etr': str,
+                                                    Optional('port'): int
+                                                }
+                                            )
                                             }
                                         }
                                     }
@@ -2522,6 +2548,9 @@ class ShowLispSiteDetailSuperParser(ShowLispSiteDetailSuperParserSchema):
         # xTR-ID 0xE52CBAD5-0x38D3485F-0x97DC3A75-0xC27B2130
         p20 = re.compile(r"^xTR-ID\s+(?P<xtr_id>\S+)$")
 
+        # L2 Multihoming Site ID 100
+        p20_1 = re.compile(r"^L2\s+Multihoming\s+Site\s+ID\s+(?P<site_id>\d+)$")
+
         # Domain-ID local
         p21 = re.compile(r"^Domain-ID\s+(?P<domain_id>local)$")
 
@@ -2574,6 +2603,30 @@ class ShowLispSiteDetailSuperParser(ShowLispSiteDetailSuperParserSchema):
         # SGT: 10
         p29 = re.compile(r'SGT:\s+(?P<sgt>\d+)$')
 
+        # Root-ID         Locator       State
+        p30 = re.compile(r'^Root-ID\s+Locator\s+State$')
+
+        # Merged locators
+        p31 = re.compile(r'^Merged\s+locators$')
+
+        # 32787.aa.bb.cc  100.11.11.11  reachable
+        p32 = re.compile(
+            r'^(?P<root_id>\S+)\s+'
+            r'(?P<locator>(?:\d{1,3}\.){3}\d{1,3}|[a-fA-F\d:]+)\s+'
+            r'(?P<state>reachable|unreachable)$')
+
+        # Root-ID         Locator       Registering ETR
+        p33 = re.compile(r'^Root-ID\s+Locator\s+Registering\s+ETR$')
+
+        # 32787.aa.bb.cc  100.11.11.11  100.11.11.11:39252
+        p34 = re.compile(
+            r'^(?P<root_id>\S+)\s+'
+            r'(?P<locator>(?:\d{1,3}\.){3}\d{1,3}|[a-fA-F\d:]+)\s+'
+            r'(?P<registering_etr>(?:\d{1,3}\.){3}\d{1,3}):'
+            r'(?P<port>\d+)$')
+
+        detail_section = None
+
         for line in output.splitlines():
             line = line.strip()
 
@@ -2609,6 +2662,47 @@ class ShowLispSiteDetailSuperParser(ShowLispSiteDetailSuperParserSchema):
                                          .setdefault(instance_id,{})\
                                          .setdefault('eid_prefix',{})\
                                          .setdefault(eid_prefix,{})
+                detail_section = None
+                continue
+
+            # Root-ID         Locator       State
+            m = p30.match(line)
+            if m:
+                detail_section = 'root_id'
+                continue
+
+            # Merged locators
+            m = p31.match(line)
+            if m:
+                detail_section = 'merged_locators'
+                continue
+
+            # Root-ID         Locator       Registering ETR
+            m = p33.match(line)
+            if m:
+                continue
+
+            # 32787.aa.bb.cc  100.11.11.11  reachable
+            m = p32.match(line)
+            if m and detail_section == 'root_id':
+                groups = m.groupdict()
+                instance_dict.setdefault(
+                    'root_id', {})[groups['root_id']] = {
+                        'locator': groups['locator'],
+                        'state': groups['state'],
+                    }
+                continue
+
+            # 32787.aa.bb.cc  100.11.11.11  100.11.11.11:39252
+            m = p34.match(line)
+            if m and detail_section == 'merged_locators':
+                groups = m.groupdict()
+                instance_dict.setdefault(
+                    'merged_locators', {})[groups['root_id']] = {
+                        'locator': groups['locator'],
+                        'registering_etr': groups['registering_etr'],
+                        'port': int(groups['port']),
+                    }
                 continue
 
             # First registered:     00:45:45
@@ -2789,6 +2883,13 @@ class ShowLispSiteDetailSuperParser(ShowLispSiteDetailSuperParserSchema):
                 groups = m.groupdict()
                 xtr_id = groups['xtr_id']
                 etr_dict.update({'xtr_id':xtr_id})
+                continue
+
+            # L2 Multihoming Site ID 100
+            m = p20_1.match(line)
+            if m:
+                site_id = int(m.groupdict()['site_id'])
+                etr_dict.update({'l2_multihoming_site_id':site_id})
                 continue
 
             # Domain-ID local
